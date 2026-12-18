@@ -1,10 +1,10 @@
 // Package paging builds the metadata a listing page needs to render pagination.
 //
-// It lives here because a PageMeta of the same JSON shape is returned both by GCS-backed
-// listings (go-job-kit) and by Firestore-backed listings (gcp-kit/jobstatus), and an M2M
-// client receives both through one type. With two definitions the edge values (total_pages
-// for an empty list, prev_page on page 1) evolve separately, and responses that should share
-// one contract differ from service to service.
+// It lives here, outside any storage library, so that every listing (gcp-kit/jobstatus
+// aliases it) returns the same JSON shape and an M2M client reads them through one type.
+// With two definitions the edge values (total_pages for an empty list, prev_page on page 1)
+// evolve separately, and responses that should share one contract differ from service to
+// service.
 // Reading the listing itself is out of scope.
 package paging
 
