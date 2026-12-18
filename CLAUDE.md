@@ -25,21 +25,19 @@ admission is decided by three rules (also in README):
 go build ./...
 go vet ./...
 gofmt -l .                 # must print nothing (CI fails otherwise)
-go test -race ./...        # what CI runs
+go test -shuffle=on -race ./...   # what CI runs
 go test ./jobid -run TestValidate -v      # single test
 golangci-lint run ./...
 go run golang.org/x/exp/cmd/gorelease@latest   # run before tagging
 ```
 
 CI (`.github/workflows/ci.yml`) is a thin caller of the shared
-`shouni/workflows/.github/workflows/go-ci.yml@v1`, and declares two fuzz targets:
-`jobid#FuzzSanitize` and `jobid#FuzzCreatedAt`, 60s each. `jobid` is the only package here
-that sits on a security boundary — the IDs it validates go straight into URL paths and
-storage paths — and both functions are hand-written byte scans, which is exactly the shape
-a table test under-covers. `FuzzSanitize` pins that anything `Sanitize` returns passes
-`Validate`, contains no path-ish character, and is idempotent; `FuzzCreatedAt` pins that a
-parsed timestamp is in range, in UTC, and agrees with `SortKey` (the history listing order
-depends on that pair).
+`shouni/workflows/.github/workflows/go-ci.yml@v1`: build, `go vet`, `gofmt -l`,
+`go test -shuffle=on -race` with coverage, golangci-lint (version pinned in the shared workflow),
+`govulncheck`, and the fuzz job. This repo declares two fuzz targets, `jobid#FuzzSanitize` and
+`jobid#FuzzCreatedAt` (60s each): `jobid` is the one package on a security boundary and both
+functions are hand-written scans that a table test under-covers. What each target pins is in its
+doc comment in `jobid/fuzz_test.go`; a renamed target fails the fuzz job, so update `ci.yml` with it.
 
 ## Package notes and invariants
 
@@ -70,14 +68,13 @@ depends on that pair).
 
 ### `paging`
 
-`PageMeta` used to be defined three times with identical JSON tags — in go-job-kit (GCS listings),
-gcp-kit/jobstatus (Firestore listings) and the M2M client that reads both through one struct — and the
-edge values had already drifted: an empty list gave `total_pages` 0 on one side and 1 on the other,
-page 1 gave `prev_page` 0 vs 1, and `next_page` ran past the end on one side. One template
-(`{{if .PageMeta.TotalPages}}`) was written against the 0 and showed a pager on an empty list once its
-app moved to the other library. `New` is the gcp-kit arithmetic: everything clamped into range,
-`TotalPages` never below 1, so "show the pager" is `TotalPages > 1`, never a zero test. The two libraries
-alias the type (`type PageMeta = paging.PageMeta`) and delegate the math; don't re-grow a local copy.
+- **One definition of the listing JSON shape.** Separate copies let the edge values drift (`total_pages`
+  and `prev_page` for an empty list or page 1), so pages and M2M clients reading listings from different
+  services disagreed. `gcp-kit/jobstatus` aliases the type (`type PageMeta = paging.PageMeta`) and
+  delegates the math; don't re-grow a local copy anywhere.
+- **Everything is clamped into range and `TotalPages` is never below 1**, so "show the pager" is
+  `TotalPages > 1`, never a zero test (`{{if .PageMeta.TotalPages}}` shows a pager on an empty list).
+  Templates switch on `HasPrev` / `HasNext` and use `PrevPage` / `NextPage` only as link targets.
 
 ### `slogctx`
 
@@ -123,18 +120,17 @@ alias the type (`type PageMeta = paging.PageMeta`) and delegate the math; don't 
 
 - **No assertion library, and `go.mod` must stay empty.** A test-only requirement still lands in every
   consumer's `go.sum`, and the empty `go.sum` is itself the thing being protected.
-- `jobid` and `slogctx` test in-package (they reach `newAt` and the handler internals); `jst` and `strlist`
-  test as external `_test` packages, with `jst` keeping an extra `internal_test.go` for
-  `loadLocationOrFallback`.
+- Tests are mostly external `_test` packages. In-package exceptions: `jobid/jobid_test.go` (reaches
+  `newAt`), `jobid/fuzz_test.go`, `slogctx/slogctx_test.go` and `jst/internal_test.go`
+  (`loadLocationOrFallback`).
 - `jobid`, `jst` and `strlist` carry `example_test.go` with `// Output:` comments, so the examples run as
   tests — keep them deterministic.
 - Consumers classify errors with `errors.Is`, and tests must not assert on message substrings.
 
 ## Conventions
 
-- **Comments, doc comments, error/log/panic messages and test assertion messages are English** (moved
-  from Japanese on 2026-11-10; do not mix Japanese back in). Error and log strings follow Go style:
-  lowercase, no trailing punctuation (ST1005). Subtest names (`t.Run` / table `name` fields) are
-  English too (moved 2026-11-10). Japanese stays only where it is data: test inputs and example
-  layouts such as `"15時04分"`.
+- **Comments, doc comments, error/log/panic messages, test assertion messages and subtest names
+  (`t.Run` / table `name` fields) are English**; do not mix Japanese back in. Error and log strings
+  follow Go style: lowercase, no trailing punctuation (ST1005). Japanese stays only where it is data:
+  test inputs and example layouts such as `"15時04分"`.
 - **`README.md` is English, and `README.ja.md` is its Japanese version.** Update the two together.
